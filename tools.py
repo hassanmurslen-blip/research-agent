@@ -5,6 +5,7 @@ from langchain_community.utilities import (
 )
 from langchain_core.tools import tool
 from datetime import datetime
+from ddgs import DDGS
 
 search_wrapper = DuckDuckGoSearchAPIWrapper(region="us-en", max_results=5)
 search = DuckDuckGoSearchRun(api_wrapper=search_wrapper)
@@ -52,3 +53,26 @@ def wiki_tool(query: str) -> str:
         return wiki.invoke({"query": query})
     except Exception as e:
         return f"Wikipedia failed: {e}. Use the search tool instead."
+
+
+@tool("youtube_search")
+def youtube_tool(query: str) -> str:
+    """Search YouTube for educational videos on a topic and return titles, links, and descriptions."""
+    try:
+        results = DDGS().videos(query, region="us-en", max_results=5)
+        if not results:
+            results = DDGS().text(
+                f"{query} site:youtube.com", region="us-en", max_results=5
+            )
+
+        output = []
+        for r in results:
+            title = r.get("title", "No title")
+            url = r.get("content") or r.get("href", "")
+            desc = r.get("description") or r.get("body", "")
+            if url:
+                output.append(f"Title: {title}\nLink: {url}\nDescription: {desc}")
+
+        return "\n\n".join(output) if output else "No YouTube videos found."
+    except Exception as e:
+        return f"YouTube search failed: {e}"

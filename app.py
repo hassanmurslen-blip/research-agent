@@ -11,11 +11,11 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.tools import tool
 from langchain_classic.agents import create_tool_calling_agent, AgentExecutor
-from tools import search_tool, wiki_tool
+from tools import search_tool, wiki_tool, youtube_tool
 
 load_dotenv(override=True)
 
-# Read API key from Streamlit Secrets on the cloud
+
 if "GOOGLE_API_KEY" not in os.environ and "GOOGLE_API_KEY" in st.secrets:
     os.environ["GOOGLE_API_KEY"] = st.secrets["GOOGLE_API_KEY"]
 
@@ -27,15 +27,18 @@ class ResearchResponse(BaseModel):
     tools_used: list[str]
 
 
-# Give every visitor their own private folder
-if "user_id" not in st.session_state:
-    st.session_state["user_id"] = str(uuid.uuid4())
+if "uid" not in st.query_params:
+    st.query_params["uid"] = str(uuid.uuid4())
 
-user_folder = os.path.join("user_files", st.session_state["user_id"])
+user_id = "".join(c for c in st.query_params["uid"] if c.isalnum() or c == "-")
+if not user_id:
+    user_id = str(uuid.uuid4())
+    st.query_params["uid"] = user_id
+
+user_folder = os.path.join("user_files", user_id)
 os.makedirs(user_folder, exist_ok=True)
 
 
-# Save tool that ONLY writes inside THIS user's folder
 @tool("save_to_file")
 def user_save_tool(data: str, filename: str = "research_output.txt") -> str:
     """Save research output text to a .txt file."""
@@ -66,7 +69,9 @@ def get_agent():
         [
             (
                 "system",
-                "You are a research assistant. Answer the user's question using the tools. "
+                "You are a research and student study assistant. Answer the user's question using the tools. "
+                "When helpful (or when asked about YouTube/study videos), use youtube_search to include relevant "
+                "YouTube links with short descriptions and key points. "
                 "Return the output only in this format:\n{format_instructions}",
             ),
             ("placeholder", "{chat_history}"),
@@ -75,7 +80,7 @@ def get_agent():
         ]
     ).partial(format_instructions=parser.get_format_instructions())
 
-    tools = [search_tool, wiki_tool, user_save_tool]
+    tools = [search_tool, wiki_tool, youtube_tool, user_save_tool]
     agent = create_tool_calling_agent(llm=llm, prompt=prompt, tools=tools)
     executor = AgentExecutor(agent=agent, tools=tools, verbose=False)
     return executor, parser
@@ -83,13 +88,24 @@ def get_agent():
 
 # UI
 st.title("AI Research Agent")
+
+language = st.selectbox(
+    "Response Language",
+    ["English", "Roman Urdu", "Urdu (اردو)"],
+)
+
 query = st.text_input("What do you want to research?")
 
 if st.button("Research") and query:
     with st.spinner("Researching..."):
         try:
             agent_executor, parser = get_agent()
-            raw_response = agent_executor.invoke({"query": query})
+            full_query = (
+                f"{query}\n\n"
+                f"Write the topic and summary in {language}. "
+                f"Keep URLs, YouTube links, and tool names as they are."
+            )
+            raw_response = agent_executor.invoke({"query": full_query})
             output = raw_response["output"]
 
             if isinstance(output, list):
@@ -111,7 +127,7 @@ if "last_result" in st.session_state:
         for src in result.sources:
             st.write(f"- {src}")
 
-# --- Show ONLY this user's saved .txt files ---
+
 st.divider()
 st.subheader("Saved Files")
 
@@ -127,7 +143,7 @@ if txt_files:
     col1, col2 = st.columns(2)
     with col1:
         st.download_button(
-            label=f"Download {selected_file}",
+            label="Download",
             data=content,
             file_name=selected_file,
             mime="text/plain",
